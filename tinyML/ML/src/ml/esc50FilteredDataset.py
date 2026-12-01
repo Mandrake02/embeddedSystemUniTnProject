@@ -20,18 +20,21 @@ class esc50FilteredDataset(object):
     self.nMels = nMels
 
   def _extractLogMels(self, audioWindow: np.ndarray, nFft = 1024, hopLength = 512) -> np.ndarray:
-    melSpec = librosa.feature.melspectrogram(y=audioWindow, sr=self.sampleRate, n_fft=nFft, hop_length=hopLength, n_mels = self.nMels, fmax=self.sampleRate // 2)
+    melSpec = librosa.feature.melspectrogram(y=audioWindow, sr=self.sampleRate, n_fft=nFft, hop_length=hopLength, n_mels = self.nMels, fmin=100, fmax=self.sampleRate // 2)
     
-    logMel = librosa.power_to_db(melSpec, ref=np.max)
+    logMel = librosa.power_to_db(melSpec, ref=1.0, top_db=80.0)
     logMel = logMel[:, :self.nMels]
 
-    logMel = (logMel-logMel.min()) / (logMel.max()-logMel.min() + 1e-6)
+    logMel = (logMel + 80.0) / 80.0
+    logMel = np.clip(logMel, 0.0, 1.0)
+    
     return logMel.astype(np.float32)
 
-  def readSpectogramsLabels(self, splitDir: Path) -> Tuple[List[np.ndarray], List[int]]:
+  def readSpectogramsLabels(self, splitDir: Path, overlap: bool = False) -> Tuple[List[np.ndarray], List[int]]:
     spectograms = []
     labels = []
     samplesPerWindow = int(self.sampleRate * self.windowSec)
+    step = samplesPerWindow // 2 if overlap else samplesPerWindow
     
     classFolders = []
     for d in splitDir.iterdir():
@@ -45,14 +48,12 @@ class esc50FilteredDataset(object):
 
       for filePath in wavFiles:
         signal, _ = librosa.load(filePath, sr=self.sampleRate)
-        numWindows = len(signal) // samplesPerWindow
 
-        for w in range(numWindows):
-          start = w * samplesPerWindow
-          end = start + samplesPerWindow
-          window = signal[start:end]
+        for start in range(0, len(signal)-samplesPerWindow+1, step):
+          window = signal[start:start + samplesPerWindow]
+          rms = np.sqrt(np.mean(window ** 2))
 
-          if labelIdx != 0 and np.max(np.abs(window)) < 0.01:
+          if labelIdx != 0 and rms < 0.005:
             continue
 
           spec = self._extractLogMels(window)
@@ -63,9 +64,9 @@ class esc50FilteredDataset(object):
 
   def loadData(self) -> Tuple[Tuple[List[np.ndarray], List[int]], Tuple[List[np.ndarray], List[int]], Tuple[List[np.ndarray], List[int]]]:
     
-    x_train, y_train = self.readSpectogramsLabels(self.trainDir)
-    x_eval, y_eval = self.readSpectogramsLabels(self.evalDir)
-    x_test, y_test = self.readSpectogramsLabels(self.testDir)
+    x_train, y_train = self.readSpectogramsLabels(self.trainDir, overlap=True)
+    x_eval, y_eval = self.readSpectogramsLabels(self.evalDir, overlap=False)
+    x_test, y_test = self.readSpectogramsLabels(self.testDir, overlap=False)
     
     return (x_train, y_train), (x_eval, y_eval), (x_test, y_test)
 

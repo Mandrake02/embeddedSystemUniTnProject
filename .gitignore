@@ -2,3 +2,4 @@
 .vscode
 ESC-50-master
 preparationDataset.py
+__pycache__
